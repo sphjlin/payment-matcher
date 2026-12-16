@@ -314,7 +314,10 @@ function fill(a,b){
  if(($('a').value||$('b').value)&&!confirm('Replace both lists and clear confirmations?'))return
  $('a').value=a;$('b').value=b;reset();if(a)run()
 }
-$('example').onclick=()=>fill('1.00\n2.00\n4.00\n5.00\n9.00','3.00\n6.00\n11.00\n12.00')
+$('example').onclick=()=>fill(
+ '842.37\n214.86\n486.72\n76.29\n98.65\n376.59\n153.94',
+ '278.19\n319.48\n98.65\n591.45\n127.36\n76.92\n362.47\n395.53'
+)
 $('clear').onclick=()=>fill('','')
 $('find').onclick=run
 reset()
