@@ -1,0 +1,322 @@
+﻿<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Payment matcher</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f7f8;color:#183047;font:15px/1.5 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1030px;margin:auto;padding:34px 24px}header,.row,footer,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{display:flex;gap:10px;align-items:center;font-weight:700;letter-spacing:.04em;color:#14675e}
+svg{background:#107367;border-radius:10px;padding:6px}small,p,footer{color:#566b7c}small,footer{font-size:13px}
+h1{font-size:clamp(29px,5vw,38px);letter-spacing:-1.3px;margin:30px 0 2px}p{margin:0 0 18px}
+button{font:600 14px "Segoe UI",sans-serif;color:#155f59;background:white;border:1px solid #ccd9dc;padding:10px 15px;border-radius:9px;cursor:pointer}
+button:hover{background:#e7f5f0}button:disabled{opacity:.5;cursor:default}button.primary{background:#087568;color:white;border:none;padding:14px 24px;font-size:16px}button.primary:hover{background:#075e55}
+.link{background:transparent;border:none;padding:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}
+article,#results{background:white;border:1px solid #dbe4e8;border-radius:16px;box-shadow:0 3px 9px #15384906;overflow:hidden}
+article{padding:18px}label{font-weight:600}article label{font-size:18px}
+b.tag{display:inline-block;text-align:center;width:31px;line-height:31px;border-radius:9px;background:#d9f4eb;color:#106454;margin-right:9px;font-size:15px}
+article+article .tag{background:#e5edff;color:#3559a1}
+textarea{display:block;width:100%;height:184px;resize:vertical;border:1px solid #d7e1e6;border-radius:9px;background:#fafcfd;padding:12px;font:16px/1.6 Consolas,monospace;color:inherit;margin:14px 0 10px}
+:focus-visible{outline:3px solid #44b7aa;outline-offset:2px}footer strong{font-size:16px;color:#183047}
+.actions{margin-bottom:24px}#notice,.error{color:#a23b20;font-size:14px}#notice:empty{display:none}
+nav{display:flex;gap:6px;padding:8px 16px 0;border-bottom:1px solid #dde6eb;flex-wrap:wrap}
+nav button{border:none;border-radius:0;color:#566b7c;padding:13px 9px;border-bottom:3px solid transparent}
+nav [aria-pressed=true]{color:#07675b;border-color:#087568}
+#hint{padding:16px 20px;margin:0;font-size:14px}.match{display:grid;grid-template-columns:1fr auto 1fr auto;align-items:center;gap:18px;padding:16px 20px;border-top:1px solid #e5ecef}
+.match strong{display:block;font-size:17px;overflow-wrap:anywhere}.match small{display:block}.eq{color:#097567;font-weight:bold}.more{margin:14px}
+@media(max-width:650px){main{padding:18px 12px}.grid{grid-template-columns:1fr}textarea{height:120px}.match{grid-template-columns:1fr auto 1fr;gap:8px}.match button{grid-column:1/-1}nav{padding:5px;gap:0}nav button{padding:10px 5px;font-size:13px}.primary{width:100%}}
+#summary{padding:16px 20px;background:#eff9f6}
+#summary strong,#summary small{display:block;overflow-wrap:anywhere}
+#summary div,.match>div{min-width:0}
+footer, .match small{overflow-wrap:anywhere}
+:focus-visible{outline-color:#075e55}
+</style>
+<main>
+<header><div class="brand"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17l-4-4M21 17H4l4 4"/></svg>RECONCILE</div><small>Private · Runs offline · No automatic saves</small></header>
+<h1>Match payments to invoices</h1>
+<p>Paste a column from Excel into each list. Use one amount per line or separate amounts with commas.</p>
+<div class="row"><small>Use a decimal point and up to two decimal places. Omit thousands separators. Press Ctrl+Enter or Command+Enter to search.</small><div><button class="link" id="example">Try example</button><button class="link" id="clear">Clear all</button></div></div>
+<div class="grid">
+<article><label for="a"><b class="tag">A</b>Bank payments</label><textarea aria-describedby="ac at" id="a" spellcheck="false" placeholder="Paste bank amounts here"></textarea><footer><span aria-live="polite" id="ac"></span><strong id="at"></strong></footer></article>
+<article><label for="b"><b class="tag">B</b>System invoices</label><textarea aria-describedby="bc bt" id="b" spellcheck="false" placeholder="Paste invoice amounts here"></textarea><footer><span aria-live="polite" id="bc"></span><strong id="bt"></strong></footer></article>
+</div>
+<div class="actions"><span id="diff"></span><button class="primary" id="find">Find matches →</button></div>
+<p><small>Matches one payment to up to 50 invoices or one invoice to up to 50 payments. Also checks whether 2 to 4 payments add up to the same total as 2 to 4 invoices.</small></p>
+<p id="notice" role="alert"></p>
+<section id="results">
+<div id="summary" class="row" style="display:none">
+<div role="status"><strong id="progress"></strong><small id="balance"></small></div>
+<button id="export">Download CSV</button>
+</div>
+<nav id="tabs" aria-label="Match results"></nav><p id="hint" aria-live="polite"></p><div id="rows"></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id), money=n=>(n<0n?'−':'')+((n<0n?-n:n)/100n).toLocaleString('en-US')+'.'+String((n<0n?-n:n)%100n).padStart(2,'0')
+let lists,found=[],done=[],tab=0,shown=50,worker,ran=false,partial=false
+function parse(id){
+ const raw=$(id).value.trim(), values=[]
+ let error=''
+ for(const line of raw.split(/[\n\t;]+/)){
+ if(!line.trim())continue
+ if(/\d,\d{3}(?!\d)/.test(line)){error='Ambiguous comma. Remove thousands separators or put each amount on its own line.';break}
+ for(let s of line.split(',')){
+ s=s.trim()
+ if(!s)continue
+ if(/^\(.*\)$/.test(s))s='-'+s.slice(1,-1).trim()
+ const m=/^([+-]?)\$?\s*(\d{1,16}(?:\.\d{0,2})?|\.\d{1,2})$/.exec(s)
+ if(!m){error='Check entry '+(values.length+1)+' (“'+s.slice(0,24)+'”). Use amounts like 1234.56.';break}
+ const [whole,frac='']=m[2].split('.')
+ values.push((m[1]==='-'?-1n:1n)*(BigInt(whole)*100n+BigInt(frac.padEnd(2,'0'))))
+ }
+ if(error)break
+ }
+ $(id+'c').textContent=error||values.length+' entries'
+ $(id).setAttribute('aria-invalid',!!error)
+ $(id+'c').className=error?'error':''
+ const sum=values.reduce((x,y)=>x+y,0n)
+ $(id+'t').textContent=error?'':'Total '+money(sum)
+ return {values,sum,error}
+}
+function reset(){
+ worker?.terminate();worker=null;ran=partial=false;found=[];done=[];tab=0;shown=50
+ const a=parse('a'),b=parse('b')
+ lists=[a.values,b.values]
+ $('find').disabled=!!(a.error||b.error||!a.values.length||!b.values.length)
+ $('find').textContent='Find matches →'
+ $('diff').textContent=$('find').disabled?'':'A − B  '+money(a.sum-b.sum)
+ $('notice').textContent=''
+ render()
+}
+function search(){
+ onmessage=({data:[lists,max]})=>{
+ let results=[],partial=false
+ const maps=lists.map(list=>{
+ const map=new Map()
+ list.forEach((v,i)=>{if(!map.has(v))map.set(v,[]);map.get(v).push(i)})
+ return map})
+ const seen=new Set()
+ function add(side,path,index){
+ const group=path.slice().sort((a,b)=>a-b)
+ const pair=side?[[index],group]:[group,[index]]
+ const key=pair[0].join(',')+'|'+pair[1].join(',')
+ if(seen.has(key))return
+ seen.add(key)
+ results.push(pair)
+ }
+ // Keep direct matches first, including distinct rows with identical amounts.
+ direct: for(const [value,indices] of maps[0]){
+ for(const i of indices)for(const j of maps[1].get(value)||[]){
+ add(0,[i],j)
+ if(results.length>=20000){partial=true;break direct}
+ }
+ }
+ const tasks=[]
+ for(let side=0;side<2;side++){
+ const entries=lists[side].map((v,i)=>({v,i})).filter(e=>e.v!==0n)
+ if(entries.length<2)continue
+ // Check adjacent groups before searching nonconsecutive combinations.
+ let scans=0
+ windows: for(let start=0;start<entries.length;start++){
+ let sum=0n
+ const path=[]
+ for(let j=start;j<Math.min(start+max,entries.length);j++){
+ if(++scans>200000||results.length>=20000)break windows
+ sum+=entries[j].v;path.push(entries[j].i)
+ if(path.length>1)for(const i of maps[1-side].get(sum)||[]){
+ add(side,path,i)
+ if(results.length>=20000)break windows
+ }
+ }
+ }
+ entries.sort((a,b)=>a.v>b.v?-1:a.v<b.v?1:0)
+ const n=entries.length, prefix=[0n]
+ let positives=0, negatives=0
+ for(const e of entries){
+ prefix.push(prefix[prefix.length-1]+e.v)
+ if(e.v>0n)positives++
+ else negatives++
+ }
+ // Bound each branch by the largest and smallest sums still reachable.
+ for(const [target,ids] of maps[1-side]){
+ tasks.push(budget=>{
+ const path=[]
+ function visit(start,need){
+ if(--budget<0||results.length>=20000)return
+ if(need===0n&&path.length>1){
+ for(const id of ids){
+ add(side,path,id)
+ if(results.length>=20000)return
+ }
+ if(!negatives||!positives)return
+ }
+ const slots=max-path.length
+ if(!slots||start>=n)return
+ const low=prefix[n]-prefix[n-Math.min(slots,negatives,n-start)]
+ if(need<low)return
+ for(let j=start;j<n;j++){
+ const high=j<positives?prefix[Math.min(positives,j+slots)]-prefix[j]:0n
+ if(need>high)break
+ path.push(entries[j].i)
+ visit(j+1,need-entries[j].v)
+ path.pop()
+ if(budget<0||results.length>=20000)return
+ }
+ }
+ visit(0,target)
+ return budget
+ })
+ }
+ }
+ let remaining=3000000
+ for(let i=0;i<tasks.length;i++){
+ if(results.length>=20000||remaining<=0){partial=true;break}
+ const budget=Math.ceil(remaining/(tasks.length-i))
+ const left=tasks[i](budget)
+ remaining-=budget-Math.max(0,left)
+ if(left<0)partial=true
+ }
+ if(results.length>=20000)partial=true
+ // Index the smaller list by exact subtotal, then stream the opposite groups.
+ const size=Math.min(4,max)
+ const nonzero=lists.map(list=>list.flatMap((v,i)=>v===0n?[]:[i]))
+ const indexed=nonzero[0].length<=nonzero[1].length?0:1
+ const sums=new Map()
+ const groupLimit=results.length+20000
+ function combinations(side,accept){
+ const ids=nonzero[side],path=[]
+ let count=0
+ function walk(start,total){
+ for(let j=start;j<ids.length;j++){
+ const id=ids[j],sum=total+lists[side][id]
+ path.push(id)
+ if(path.length>=2){
+ if(++count>350000||!accept(sum,path))return false
+ }
+ if(path.length<size&&!walk(j+1,sum))return false
+ path.pop()
+ }
+ return true
+ }
+ if(!walk(0,0n))partial=true
+ }
+ if(nonzero[indexed].length>=2){
+ combinations(indexed,(sum,path)=>{
+ if(!sums.has(sum))sums.set(sum,[])
+ sums.get(sum).push(path.slice())
+ return true
+ })
+ combinations(1-indexed,(sum,path)=>{
+ const matches=sums.get(sum)
+ if(matches)for(const other of matches){
+ if(results.length>=groupLimit)return false
+ results.push(indexed?[path.slice(),other]:[other,path.slice()])
+ }
+ return true
+ })
+ }
+ results.sort((a,b)=>a[0].length+a[1].length-b[0].length-b[1].length)
+ postMessage({results,partial})
+ }
+}
+function run(){
+ if(worker)return
+ $('find').disabled=true;$('find').textContent='Searching…'
+ const url=URL.createObjectURL(new Blob(['('+search.toString()+')()'],{type:'text/javascript'}))
+ worker=new Worker(url);URL.revokeObjectURL(url)
+ worker.onerror=()=>{worker.terminate();worker=null;$('find').disabled=false;$('find').textContent='Retry';$('notice').textContent='Search failed. Try smaller lists.'}
+ worker.onmessage=({data})=>{
+ worker.terminate();worker=null;ran=true;found=data.results;partial=data.partial;tab=0;shown=50
+ $('find').disabled=false;$('find').textContent='Find matches →';render()
+ }
+ worker.postMessage([lists,50])
+}
+function button(title,fn){const el=document.createElement('button');el.textContent=title;el.onclick=fn;return el}
+function reconciliationCSV(){
+ const rows=['Status,Match,Source,Entry,Amount']
+ const matches=lists.map(()=>new Map())
+ done.forEach((pair,k)=>pair.forEach((ids,s)=>ids.forEach(i=>matches[s].set(i,k+1))))
+ lists.forEach((list,s)=>list.forEach((amount,i)=>{
+ const match=matches[s].get(i)
+ const decimal=money(amount).replaceAll(',','').replace('\u2212','-')
+ rows.push([match?'Confirmed':'Remaining',match||'',s?'Invoice':'Payment',(s?'B':'A')+(i+1),decimal].join(','))
+ }))
+ return rows.join('\r\n')
+}
+$('export').onclick=()=>{
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([reconciliationCSV()],{type:'text/csv;charset=utf-8'}))
+ link.download='reconciliation.csv'
+ link.click()
+ setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+}
+function render(){
+ const active=document.activeElement
+ const focusTab=$('tabs').contains(active)
+ const buttons=Array.from($('rows').querySelectorAll('button'))
+ const focusRow=buttons.indexOf(active)
+
+ const used=lists.map((_,s)=>new Set(done.flatMap(pair=>pair[s])))
+ const available=found.filter(pair=>pair.every((ids,s)=>ids.every(i=>!used[s].has(i))))
+ const remaining=lists.flatMap((list,s)=>list.flatMap((_,i)=>used[s].has(i)?[]:[s?[[],[i]]:[[i],[]]]))
+ $('summary').style.display=$('find').disabled&&!worker?'none':'flex'
+ const matched=Array.from(used[0]).reduce((sum,i)=>sum+lists[0][i],0n)
+ const pending=lists.map((list,s)=> (list.length-used[s].size)+(s?' invoices':' payments')+' ('+money(list.reduce((a,b)=>a+b,0n)-matched)+')')
+ $('progress').textContent='Confirmed matches \u00b7 '+done.length+'  |  Total '+money(matched)
+ $('balance').textContent='Remaining \u00b7 '+pending.join(' and ')
+ const groups=[available,done,remaining,available.filter(pair=>pair.every(ids=>ids.length>1))]
+ $('tabs').replaceChildren(...['All suggestions','Confirmed','Remaining','Groups on both sides'].map((name,i)=>{
+ const el=button(name+' ('+groups[i].length+')',()=>{tab=i;shown=50;render()})
+ el.setAttribute('aria-pressed',tab===i);return el}))
+ $('hint').textContent=tab===1?'Undo a confirmation to make those entries available again.':tab===2?'These entries are unconfirmed, including any with suggestions.':!ran?'Find matches for individual amounts and groups on either or both sides.':groups[tab].length?'Suggestions can overlap. Check the entry numbers before confirming. Confirming removes other suggestions using those entries.':'No available matches within the search limits.'
+ $('notice').textContent=partial?'Partial results. The search reached its calculation or result limit. Some matches may be missing. Use smaller batches for a more complete search.':''
+ const rows=$('rows');rows.replaceChildren()
+ groups[tab].slice(0,shown).forEach(pair=>{
+ const row=document.createElement('div');row.className='match'
+ pair.forEach((ids,s)=>{
+ if(s){const eq=document.createElement('span');eq.className='eq';eq.textContent=tab===2?'':'=';row.append(eq)}
+ const col=document.createElement('div')
+ if(ids.length){
+ const label=document.createElement('small'),value=document.createElement('strong')
+ label.textContent=(s?'Invoices ':'Bank ')+ids.map(i=>(s?'B':'A')+(i+1)).join(', ')
+ value.textContent=ids.map(i=>money(lists[s][i])).join(' + ')
+ col.append(label,value)
+ if(ids.length>1){
+ const subtotal=document.createElement('small')
+ subtotal.textContent='Total '+money(ids.reduce((sum,i)=>sum+lists[s][i],0n))
+ col.append(subtotal)
+ }
+ }
+ row.append(col)
+ })
+ if(tab!==2)row.append(button(tab===1?'Undo':'Confirm',()=>{if(tab===1)done.splice(done.indexOf(pair),1);else done.push(pair);render()}))
+ if(tab!==2)row.lastChild.setAttribute('aria-label',row.lastChild.textContent+' '+pair.map((ids,s)=>ids.map(i=>(s?'B':'A')+(i+1)).join(', ')).join(' with '))
+ rows.append(row)
+ })
+ if(groups[tab].length>shown){const more=button('Show more',()=>{shown+=50;render()});more.className='more';rows.append(more)}
+ if(focusTab||focusRow>=0){
+ const next=rows.querySelectorAll('button')
+ const target=next[Math.min(focusRow,next.length-1)]||$('tabs').children[tab]
+ target.focus()
+ }
+
+}
+for(const id of ['a','b']){
+ $(id).addEventListener('beforeinput',e=>{if(done.length&&!confirm('Editing clears confirmations. Continue?'))e.preventDefault()})
+ $(id).onkeydown=e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){
+ e.preventDefault()
+ if(!$('find').disabled)run()
+ }
+ }
+ $(id).oninput=reset
+ $(id).onblur=()=>{if(!$(id+'c').className)$(id).value=lists[id==='a'?0:1].map(n=>money(n).replaceAll(',','').replace('−','-')).join('\n')}
+}
+function fill(a,b){
+ if(($('a').value||$('b').value)&&!confirm('Replace both lists and clear confirmations?'))return
+ $('a').value=a;$('b').value=b;reset();if(a)run()
+}
+$('example').onclick=()=>fill('1.00\n2.00\n4.00\n5.00\n9.00','3.00\n6.00\n11.00\n12.00')
+$('clear').onclick=()=>fill('','')
+$('find').onclick=run
+reset()
+</script></html>
+
