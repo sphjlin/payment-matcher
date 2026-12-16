@@ -9,4 +9,8 @@
 
 The app processes amounts locally. Editing either list clears confirmations. Reloading the page loses the current session. Keep exported CSV files private.
 
-The search checks one entry against up to 50 others and groups of two to four on both sides. Large searches can return partial results.
+## Search limits
+
+Paste up to 999 amounts per list. A match can include up to 999 payments and 999 invoices. The app always checks whether the two full lists balance. For larger lists, that suggestion appears first when totals agree. Verify the underlying entries before confirming an entire batch.
+
+The app also searches individual amounts, consecutive groups and selected nonconsecutive combinations. For lists longer than 12 entries, the search for nonconsecutive groups on both sides considers up to four entries per side. Large consecutive groups can share a subtotal, so the app keeps one representative range per subtotal on the indexed side. Zero amounts are excluded from some group searches. Calculation and result limits can omit matches. Try smaller batches when you see a partial results warning.

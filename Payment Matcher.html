@@ -33,14 +33,14 @@ footer, .match small{overflow-wrap:anywhere}
 <main>
 <header><div class="brand"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17l-4-4M21 17H4l4 4"/></svg>RECONCILE</div><small>Private · Runs offline · No automatic saves</small></header>
 <h1>Match payments to invoices</h1>
-<p>Paste a column from Excel into each list. Use one amount per line or separate amounts with commas.</p>
+<p>Paste up to 999 amounts per list from Excel. Use one amount per line or separate amounts with commas.</p>
 <div class="row"><small>Use a decimal point and up to two decimal places. Omit thousands separators. Press Ctrl+Enter or Command+Enter to search.</small><div><button class="link" id="example">Try example</button><button class="link" id="clear">Clear all</button></div></div>
 <div class="grid">
 <article><label for="a"><b class="tag">A</b>Bank payments</label><textarea aria-describedby="ac at" id="a" spellcheck="false" placeholder="Paste bank amounts here"></textarea><footer><span aria-live="polite" id="ac"></span><strong id="at"></strong></footer></article>
 <article><label for="b"><b class="tag">B</b>System invoices</label><textarea aria-describedby="bc bt" id="b" spellcheck="false" placeholder="Paste invoice amounts here"></textarea><footer><span aria-live="polite" id="bc"></span><strong id="bt"></strong></footer></article>
 </div>
 <div class="actions"><span id="diff"></span><button class="primary" id="find">Find matches →</button></div>
-<p><small>Matches one payment to up to 50 invoices or one invoice to up to 50 payments. Also checks whether 2 to 4 payments add up to the same total as 2 to 4 invoices.</small></p>
+<p><small>Groups can include up to 999 entries on each side. The search checks full totals, consecutive rows and selected nonconsecutive combinations. Large searches may miss matches.</small></p>
 <p id="notice" role="alert"></p>
 <section id="results">
 <div id="summary" class="row" style="display:none">
@@ -65,11 +65,12 @@ function parse(id){
  const m=/^([+-]?)\$?\s*(\d{1,16}(?:\.\d{0,2})?|\.\d{1,2})$/.exec(s)
  if(!m){error='Check entry '+(values.length+1)+' (“'+s.slice(0,24)+'”). Use amounts like 1234.56.';break}
  const [whole,frac='']=m[2].split('.')
+ if(values.length>=999){error='Limit of 999 amounts per list. Split this list into smaller batches.';break}
  values.push((m[1]==='-'?-1n:1n)*(BigInt(whole)*100n+BigInt(frac.padEnd(2,'0'))))
  }
  if(error)break
  }
- $(id+'c').textContent=error||values.length+' entries'
+ $(id+'c').textContent=error||values.length+' / 999 entries'
  $(id).setAttribute('aria-invalid',!!error)
  $(id+'c').className=error?'error':''
  const sum=values.reduce((x,y)=>x+y,0n)
@@ -94,14 +95,25 @@ function search(){
  list.forEach((v,i)=>{if(!map.has(v))map.set(v,[]);map.get(v).push(i)})
  return map})
  const seen=new Set()
+ let slots=150000
+ function record(pair){
+ const cost=pair[0].length+pair[1].length
+ if(cost>slots){partial=true;return false}
+ const key=pair[0].join(',')+'|'+pair[1].join(',')
+ if(seen.has(key))return true
+ seen.add(key)
+ slots-=cost
+ results.push(pair)
+ return true
+ }
  function add(side,path,index){
  const group=path.slice().sort((a,b)=>a-b)
- const pair=side?[[index],group]:[group,[index]]
- const key=pair[0].join(',')+'|'+pair[1].join(',')
- if(seen.has(key))return
- seen.add(key)
- results.push(pair)
+ return record(side?[[index],group]:[group,[index]])
  }
+ // Reserve the full-list match even when duplicate amounts fill the result budget.
+ const totals=lists.map(list=>list.reduce((a,b)=>a+b,0n))
+ const complete=totals[0]===totals[1]?lists.map(list=>list.map((_,i)=>i)):null
+ if(complete)record(complete)
  // Keep direct matches first, including distinct rows with identical amounts.
  direct: for(const [value,indices] of maps[0]){
  for(const i of indices)for(const j of maps[1].get(value)||[]){
@@ -114,15 +126,15 @@ function search(){
  const entries=lists[side].map((v,i)=>({v,i})).filter(e=>e.v!==0n)
  if(entries.length<2)continue
  // Check adjacent groups before searching nonconsecutive combinations.
- let scans=0
+
  windows: for(let start=0;start<entries.length;start++){
  let sum=0n
  const path=[]
  for(let j=start;j<Math.min(start+max,entries.length);j++){
- if(++scans>200000||results.length>=20000)break windows
+ if(results.length>=20000||slots<2){partial=true;break windows}
  sum+=entries[j].v;path.push(entries[j].i)
  if(path.length>1)for(const i of maps[1-side].get(sum)||[]){
- add(side,path,i)
+ if(!add(side,path,i))break windows
  if(results.length>=20000)break windows
  }
  }
@@ -140,20 +152,20 @@ function search(){
  tasks.push(budget=>{
  const path=[]
  function visit(start,need){
- if(--budget<0||results.length>=20000)return
+ if(--budget<0||results.length>=20000||slots<2)return
  if(need===0n&&path.length>1){
  for(const id of ids){
- add(side,path,id)
+ if(!add(side,path,id)){budget=-1;return}
  if(results.length>=20000)return
  }
  if(!negatives||!positives)return
  }
- const slots=max-path.length
- if(!slots||start>=n)return
- const low=prefix[n]-prefix[n-Math.min(slots,negatives,n-start)]
+ const capacity=max-path.length
+ if(!capacity||start>=n)return
+ const low=prefix[n]-prefix[n-Math.min(capacity,negatives,n-start)]
  if(need<low)return
  for(let j=start;j<n;j++){
- const high=j<positives?prefix[Math.min(positives,j+slots)]-prefix[j]:0n
+ const high=j<positives?prefix[Math.min(positives,j+capacity)]-prefix[j]:0n
  if(need>high)break
  path.push(entries[j].i)
  visit(j+1,need-entries[j].v)
@@ -168,7 +180,7 @@ function search(){
  }
  let remaining=3000000
  for(let i=0;i<tasks.length;i++){
- if(results.length>=20000||remaining<=0){partial=true;break}
+ if(results.length>=20000||remaining<=0||slots<2){partial=true;break}
  const budget=Math.ceil(remaining/(tasks.length-i))
  const left=tasks[i](budget)
  remaining-=budget-Math.max(0,left)
@@ -176,9 +188,41 @@ function search(){
  }
  if(results.length>=20000)partial=true
  // Index the smaller list by exact subtotal, then stream the opposite groups.
- const size=Math.min(4,max)
+ const longest=Math.max(...lists.map(list=>list.length))
+ const size=longest<=12?longest:4
+ if(longest>12)partial=true
  const nonzero=lists.map(list=>list.flatMap((v,i)=>v===0n?[]:[i]))
  const indexed=nonzero[0].length<=nonzero[1].length?0:1
+ // Encode each consecutive range as start * 1000 + end (exclusive).
+ // Keep one representative per subtotal to bound memory on duplicate-heavy lists.
+ if(longest>12&&lists.every(list=>list.length>=2)){
+ const ranges=new Map(),limit=results.length+8000
+ slots=150000
+ for(let side of [indexed,1-indexed]){
+ const list=lists[side]
+ let suffix=totals[side]
+ scan: for(let start=0;start<list.length-1;start++){
+ let total=suffix
+ suffix-=list[start]
+ for(let end=list.length;end>=start+2;end--){
+ if(end<list.length)total-=list[end]
+ if(side===indexed){
+ if(!ranges.has(total))ranges.set(total,start*1000+end)
+ continue
+ }
+ const code=ranges.get(total)
+ if(code===undefined)continue
+ const first=Math.floor(code/1000),last=code%1000
+ const range=(a,b)=>Array.from({length:b-a},(_,i)=>a+i)
+ const pair=[range(first,last),range(start,end)]
+ if(indexed)pair.reverse()
+ if(!record(pair)||results.length>=limit)break scan
+ }
+ }
+ }
+ ranges.clear()
+ }
+ slots=150000
  const sums=new Map()
  const groupLimit=results.length+20000
  function combinations(side,accept){
@@ -208,12 +252,16 @@ function search(){
  const matches=sums.get(sum)
  if(matches)for(const other of matches){
  if(results.length>=groupLimit)return false
- results.push(indexed?[path.slice(),other]:[other,path.slice()])
+ if(!record(indexed?[path.slice(),other]:[other,path.slice()]))return false
  }
  return true
  })
  }
  results.sort((a,b)=>a[0].length+a[1].length-b[0].length-b[1].length)
+ if(complete&&longest>12){
+ results.splice(results.indexOf(complete),1)
+ results.unshift(complete)
+ }
  postMessage({results,partial})
  }
 }
@@ -227,7 +275,7 @@ function run(){
  worker.terminate();worker=null;ran=true;found=data.results;partial=data.partial;tab=0;shown=50
  $('find').disabled=false;$('find').textContent='Find matches →';render()
  }
- worker.postMessage([lists,50])
+ worker.postMessage([lists,999])
 }
 function button(title,fn){const el=document.createElement('button');el.textContent=title;el.onclick=fn;return el}
 function reconciliationCSV(){
@@ -267,7 +315,7 @@ function render(){
  const el=button(name+' ('+groups[i].length+')',()=>{tab=i;shown=50;render()})
  el.setAttribute('aria-pressed',tab===i);return el}))
  $('hint').textContent=tab===1?'Undo a confirmation to make those entries available again.':tab===2?'These entries are unconfirmed, including any with suggestions.':!ran?'Find matches for individual amounts and groups on either or both sides.':groups[tab].length?'Suggestions can overlap. Check the entry numbers before confirming. Confirming removes other suggestions using those entries.':'No available matches within the search limits.'
- $('notice').textContent=partial?'Partial results. The search reached its calculation or result limit. Some matches may be missing. Use smaller batches for a more complete search.':''
+ $('notice').textContent=partial?'Partial results. The search checked a limited set of combinations. Some matches may be missing. Use smaller batches for a more complete search.':''
  const rows=$('rows');rows.replaceChildren()
  groups[tab].slice(0,shown).forEach(pair=>{
  const row=document.createElement('div');row.className='match'
@@ -276,8 +324,10 @@ function render(){
  const col=document.createElement('div')
  if(ids.length){
  const label=document.createElement('small'),value=document.createElement('strong')
- label.textContent=(s?'Invoices ':'Bank ')+ids.map(i=>(s?'B':'A')+(i+1)).join(', ')
- value.textContent=ids.map(i=>money(lists[s][i])).join(' + ')
+ const prefix=s?'B':'A'
+ const consecutive=ids.length>8&&ids.at(-1)-ids[0]===ids.length-1
+ label.textContent=(s?'Invoices ':'Bank ')+(consecutive?prefix+(ids[0]+1)+' to '+prefix+(ids.at(-1)+1):ids.map(i=>(s?'B':'A')+(i+1)).join(', '))
+ value.textContent=consecutive?ids.length+' entries':ids.map(i=>money(lists[s][i])).join(' + ')
  col.append(label,value)
  if(ids.length>1){
  const subtotal=document.createElement('small')
@@ -288,7 +338,7 @@ function render(){
  row.append(col)
  })
  if(tab!==2)row.append(button(tab===1?'Undo':'Confirm',()=>{if(tab===1)done.splice(done.indexOf(pair),1);else done.push(pair);render()}))
- if(tab!==2)row.lastChild.setAttribute('aria-label',row.lastChild.textContent+' '+pair.map((ids,s)=>ids.map(i=>(s?'B':'A')+(i+1)).join(', ')).join(' with '))
+ if(tab!==2)row.lastChild.setAttribute('aria-label',row.lastChild.textContent+' '+pair.map((ids,s)=>ids.length>8?ids.length+(s?' invoices':' payments'):ids.map(i=>(s?'B':'A')+(i+1)).join(', ')).join(' with '))
  rows.append(row)
  })
  if(groups[tab].length>shown){const more=button('Show more',()=>{shown+=50;render()});more.className='more';rows.append(more)}
